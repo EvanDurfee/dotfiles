@@ -5,32 +5,95 @@ if flatpak info com.bitwarden.desktop >/dev/null 2>&1; then
 	bw_raw() {
 		flatpak run --command=bw com.bitwarden.desktop "$@"
 	}
+
 	# Bug in bitwarden client blocks interaction when piping, e.g. BW_SESSION="$(bw unlock --raw)"
-	# Replace with "non-interactive" prompt
+	# Replace with "non-interactive" prompt.
+	# Usage: bw_unlock [unlock args...]  -> prints session key on stdout
 	bw_unlock() {
-		local pw
-		printf 'Master password: ' >/dev/tty
-		read -rs pw </dev/tty
-		echo >/dev/tty
-		BW_MASTER="$pw" bw_raw unlock --raw --passwordenv BW_MASTER
+		local have_pw=0 nointeract=0 a i=1
+		local -a fwd
+
+		[[ $BW_NOINTERACTION == true ]] && nointeract=1
+
+		while (( i <= $# )); do
+			a=$argv[i]
+			case $a in
+				--raw) ;;                               # always added below
+				--passwordenv|--passwordfile)
+					have_pw=1; fwd+=("$a" "$argv[i+1]"); (( i++ )) ;;
+				--passwordenv=*|--passwordfile=*)
+					have_pw=1; fwd+=("$a") ;;
+				--session)
+					fwd+=("$a" "$argv[i+1]"); (( i++ )) ;;
+				--nointeraction)
+					nointeract=1; fwd+=("$a") ;;
+				-*) fwd+=("$a") ;;
+				*)  have_pw=1; fwd+=("$a") ;;           # positional password
+			esac
+			(( i++ ))
+		done
+
+		if (( ! have_pw )) && { (( nointeract )) || ! ( : </dev/tty ) 2>/dev/null; }; then
+			print -u2 "bw: vault is locked and no password was supplied (non-interactive)"
+			return 1
+		fi
+
+		bw_raw login --check >/dev/null || return
+
+		if (( have_pw )); then
+			bw_raw unlock --raw "${fwd[@]}"
+		else
+			local pw
+			printf 'Master password: ' >/dev/tty
+			read -rs pw </dev/tty
+			echo >/dev/tty
+			BW_MASTER="$pw" bw_raw unlock --raw --passwordenv BW_MASTER "${fwd[@]}"
+		fi
 	}
 
 	bw_shim() {
-		local s
+		local s a raw=0
+		local -a rest
+
 		case "$1" in
-			lock)
+			login)
+				bw_raw "$@"
+				return
+				;;
+			lock|logout)
 				unset BW_SESSION
-				bw_raw lock
+				bw_raw "$@"
 				return
 				;;
 			unlock)
-				s="$(bw_unlock)" && [[ -n $s ]] || return 1
+				shift
+				for a in "$@"; do
+					case $a in
+						--check|-h|--help|--response)
+							bw_raw unlock "$@"
+							return
+							;;
+						--raw) raw=1 ;;
+						*) rest+=("$a") ;;
+					esac
+				done
+				s="$(bw_unlock "${rest[@]}")" && [[ -n $s ]] || return 1
 				export BW_SESSION="$s"
+				if (( raw )); then
+					print -r -- "$s"
+				elif (( ZSH_SUBSHELL )); then
+					print -u2 "bw: unlocked inside a subshell/pipeline; session not kept in parent shell"
+				fi
+				return 0
+				;;
+			status|config|generate|encode|update|completion|help|-h|--help|-v|--version)
+				# Commands that don't need an unlocked vault
+				bw_raw "$@"
 				return
 				;;
-			esac
+		esac
 
-		if [[ -z $BW_SESSION ]]; then
+		if [[ -z $BW_SESSION && ${argv[(Ie)--session]} -eq 0 ]]; then
 			s="$(bw_unlock)" && [[ -n $s ]] || return 1
 			export BW_SESSION="$s"
 			(( ZSH_SUBSHELL )) && print -u2 "bw: unlocked inside a subshell/pipeline; run 'bw unlock' to keep the session"
