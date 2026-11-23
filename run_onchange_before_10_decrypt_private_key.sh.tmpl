@@ -2,6 +2,12 @@
 
 set -euo pipefail
 
+cat <<'EOF'
+===================================================
+Decrypt Chezmoi Key
+===================================================
+EOF
+
 {{- if eq .profile "home" }}
 source_key="{{ .chezmoi.sourceDir }}/home.txt.age"
 {{- else if eq .profile "work" }}
@@ -14,5 +20,6 @@ exit 1
 if [ ! -f "${HOME}/.config/chezmoi/key.txt" ]; then
     mkdir -m 700 -p "${HOME}"/.config/chezmoi
     (umask 177 && touch "${HOME}"/.config/chezmoi/key.txt)
+    echo "Decrypting AGE private key ${source_key}"
     chezmoi age decrypt --output "${HOME}/.config/chezmoi/key.txt" --passphrase "${source_key}"
 fi
