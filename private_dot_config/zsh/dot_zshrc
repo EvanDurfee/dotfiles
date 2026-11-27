@@ -1,5 +1,9 @@
 do_zprofile=false # profile zsh startup
 if $do_zprofile; then zmodload zsh/zprof; fi
+
+# Prevent fpath duplicates, as it can cause thrashing with the completion cache
+typeset -U fpath
+
 if [ -z "$DOTFILES_PROFILE_LOADED" ]; then echo "profile missing, exiting!" >&2; return 1; fi
 
 ################################################################################
@@ -152,23 +156,18 @@ ezplug () {
 		# Check if the plugin is installed from homebrew
 		plugin_dir="$HOMEBREW_PREFIX/share/${1:t}"
 	else
-		local plugin_name_hash state_dir update_file
-		# Git clone the plugin
-		plugin_name_hash="$(echo "$1" | sha256sum | cut -d ' ' -f1)"
-		state_dir="${XDG_STATE_HOME:-$HOME/.local/state}"/zsh/plugins/updates
-		update_file="$state_dir"/"$plugin_name_hash"
+		local update_file
 		plugin_dir="${XDG_DATA_HOME:-$HOME/.local/share}"/zsh/plugins/"$1"
-
-		mkdir -p "$state_dir"
+		update_file="$plugin_dir/.git/FETCH_HEAD"
 
 		# clone plugin if not present
 		if [ ! -e "$plugin_dir" ]; then
 			mkdir -p "$plugin_dir"
-			git clone --depth=1 "https://github.com/$1.git" "$plugin_dir" && touch "$state_dir"/"$plugin_name_hash"
+			git clone --depth=1 "https://github.com/$1.git" "$plugin_dir"
 		fi
-		# Update plugin if not updated recently
-		if ! [ -e "$state_dir"/"$plugin_name_hash" ] || (( "$(date -r "$update_file" +%s)" < ("$(date +%s)" - 60 * 60 * 24 * 7) )); then
-			git -C "$plugin_dir" pull >/dev/null && touch "$state_dir"/"$plugin_name_hash"
+		# Update plugin if not modified within the last 7 days
+		if ! [ -e "$state_dir"/"$plugin_name_hash" ] || [ -z $update_file(Nm-7) ]; then
+			git -C "$plugin_dir" pull >/dev/null
 		fi
 	fi
 
@@ -268,6 +267,25 @@ fi
 ################################################################################
 # Other fpath and shell integrations
 ################################################################################
+function __cmd_comp_cache() {
+	# If true, leave it to the caller to check if cmd is installed
+	local skip_check=false
+	if [[ "$1" == "--skip-check" ]]; then
+		shift
+		skip_check=true;
+	fi
+	local cmd_comp_cache="$XDG_CACHE_HOME"/zsh/cmd_comp_cache
+	local cmd=$1; shift
+	local bin=${commands[$cmd]} out="$cmd_comp_cache"/_$cmd
+	[[ $skip_check == true || -n $bin ]] || return          # tool not installed
+	local recent=($out(Nm-7))  # Check if the cache is older than 7 days
+	if [[ ! -s $out || ($skip_check == false && $bin -nt $out) || ${#recent} -eq 0 ]]; then
+		# The cache is either missing, old, or a newer binary is available
+		mkdir -p "$cmd_comp_cache"
+		"$@" > $out
+	fi
+}
+
 # Add functions dir to fpath and load them
 fpath=("${ZDOTDIR:-$HOME}/functions" "${fpath[@]}")
 autoload -Uz $fpath[1]/*(.:t)
@@ -279,6 +297,7 @@ __extra_fpaths=(
 	/usr/share/zsh/vendor-functions
 	/usr/share/zsh/site-completions
 	/usr/share/zsh/site-functions
+	"$XDG_CACHE_HOME"/zsh/cmd_comp_cache
 	"$XDG_DATA_HOME"/zsh/site-completions
 	"$XDG_DATA_HOME"/zsh/site-functions
 )
@@ -291,13 +310,17 @@ done
 unset __extra_fpaths
 
 # Load completions if installed
-if flatpak info com.bitwarden.desktop >/dev/null 2>&1; then
-	source <(flatpak run --command=bw com.bitwarden.desktop completion --shell zsh)
+
+if [ -d /var/lib/flatpak/app/com.bitwarden.desktop/current/active ]; then
+# extra guard to test the bw flatpak is installed, since the cache function only checks if 'bw' is installed
+__cmd_comp_cache --skip-check bw  flatpak run --command=bw com.bitwarden.desktop completion --shell zsh
 fi
-if hash rustup 2>/dev/null; then
-	source <(rustup completions zsh)
-	source <(rustup completions zsh cargo)
-fi
+__cmd_comp_cache rustup   rustup completions zsh
+__cmd_comp_cache cargo    rustup completions zsh cargo
+__cmd_comp_cache kubectl  kubectl completion zsh
+__cmd_comp_cache helm     helm completion zsh
+unfunction __cmd_comp_cache
+
 
 ################################################################################
 # Completions
@@ -339,16 +362,8 @@ zstyle ':fzf-tab:*' fzf-flags \
 zstyle ':fzf-tab:*' switch-group '<' '>'                    # Set keys to switch between completion groups
 
 # Load the completion system
-autoload -Uz compinit && compinit
+autoload -Uz compinit && compinit -C
 _comp_options+=(globdots)                                   # Always include hidden files in tab completion
-
-# Load completions that depend on compdef (if not already defined)
-if ! whence -w _kubectl >/dev/null && hash kubectl 2>/dev/null; then
-	source <(kubectl completion zsh)
-fi
-if ! whence -w _helm >/dev/null && hash helm 2>/dev/null; then
-	source <(helm completion zsh)
-fi
 
 
 ################################################################################
