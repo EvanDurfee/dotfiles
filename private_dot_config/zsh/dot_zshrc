@@ -1,10 +1,16 @@
 do_zprofile=false # profile zsh startup
 if $do_zprofile; then zmodload zsh/zprof; fi
 
+if [ -z "$DOTFILES_PROFILE_LOADED" ]; then echo "profile missing, exiting!" >&2; return 1; fi
+
 # Prevent fpath duplicates, as it can cause thrashing with the completion cache
 typeset -U fpath
 
-if [ -z "$DOTFILES_PROFILE_LOADED" ]; then echo "profile missing, exiting!" >&2; return 1; fi
+# Defaults in case not already set by the env
+: "${XDG_CONFIG_HOME:=$HOME/.config}"
+: "${XDG_DATA_HOME:=$HOME/.local/share}"
+: "${XDG_STATE_HOME:=$HOME/.local/state}"
+: "${XDG_CACHE_HOME:=$HOME/.cache}"
 
 ################################################################################
 # P10K Instant Prompt
@@ -46,7 +52,7 @@ setopt hist_ignore_all_dups                                     # If a new comma
 
 HISTSIZE=200000
 SAVEHIST=$HISTSIZE
-HISTFILE="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/history"
+HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
 [ ! -f "$HISTFILE" ] && mkdir -p "$HISTFILE:h" && touch "$HISTFILE" && chmod 600 "$HISTFILE"
 
 ################################################################################
@@ -362,7 +368,14 @@ zstyle ':fzf-tab:*' fzf-flags \
 zstyle ':fzf-tab:*' switch-group '<' '>'                    # Set keys to switch between completion groups
 
 # Load the completion system
-autoload -Uz compinit && compinit -C
+autoload -Uz compinit
+ZSH_COMPDUMP="${XDG_CACHE_HOME:-$HOME/.cache}"/zsh/zcompdump
+mkdir -p "$ZSH_COMPDUMP:h"
+if [[ -n $ZSH_COMPDUMP(#qN.mh+24) ]]; then
+	compinit -d "$ZSH_COMPDUMP"          # dump older than 24h: full check and rebuild
+else
+	compinit -d "$ZSH_COMPDUMP" -C       # otherwise: fast path
+fi
 _comp_options+=(globdots)                                   # Always include hidden files in tab completion
 
 
