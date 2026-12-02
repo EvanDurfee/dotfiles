@@ -14,4 +14,6 @@ if [ -z "${DOTFILES_PROFILE_LOADED:-}" ]; then . ~/.bash_profile; fi
 
 
 # Mask the gnome keyring ssh-agent in favor of bitwarden
-systemctl --user mask gcr-ssh-agent.socket
+
+systemctl --user disable --now ssh-agent.socket ssh-agent.service gcr-ssh-agent.socket
+systemctl --user mask ssh-agent.socket ssh-agent.service gcr-ssh-agent.socket
