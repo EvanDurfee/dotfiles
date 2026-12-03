@@ -15,6 +15,8 @@ brew "evandurfee/tap/git-worktree-sync"
 brew "evandurfee/tap/git-amend"
 brew "evandurfee/tap/git-exclude"
 
+cask "evandurfee/tap/bitwarden-secrets-manager"
+
 brew "ansible"
 brew "bat"
 brew "chezmoi"
