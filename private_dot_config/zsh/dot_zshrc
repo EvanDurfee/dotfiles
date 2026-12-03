@@ -141,14 +141,6 @@ autoload -U colors && colors
 # Prepare the LS_COLORS variable (clear the cache if changing the config)
 eval "$(dircolors -b "$XDG_CONFIG_HOME/dircolors/colors.conf")"
 
-################################################################################
-# Homebrew
-################################################################################
-
-# If homebrew isn't already loaded, load it now
-if [ -z "$HOMEBREW_PREFIX" ] && [ -e /home/linuxbrew/.linuxbrew/bin/brew ]; then
-	eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-fi
 
 ################################################################################
 # Plugins
@@ -326,6 +318,59 @@ __cmd_comp_cache cargo    rustup completions zsh cargo
 __cmd_comp_cache kubectl  kubectl completion zsh
 __cmd_comp_cache helm     helm completion zsh
 unfunction __cmd_comp_cache
+
+
+################################################################################
+# Homebrew
+################################################################################
+
+# Where Homebrew goes in search paths:
+#   append  = system tools win (default)
+#   prepend = Homebrew tools win
+: ${BREW_PATH_MODE:=append}
+
+# Ensure no path duplicates
+typeset -U path fpath
+
+if [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+	export HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
+	export HOMEBREW_CELLAR=$HOMEBREW_PREFIX/Cellar
+	export HOMEBREW_REPOSITORY=$HOMEBREW_PREFIX/Homebrew
+
+
+	(( ${+infopath} )) || typeset -T INFOPATH infopath  # tie INFOPATH to an array, like PATH/path
+
+	local -a brew_bin=($HOMEBREW_PREFIX/bin $HOMEBREW_PREFIX/sbin)
+	local brew_fn=$HOMEBREW_PREFIX/share/zsh/site-functions
+	local brew_man=$HOMEBREW_PREFIX/share/man
+	local brew_info=$HOMEBREW_PREFIX/share/info
+
+	# Remove existing brew entries (e.g. from /etc/profile.d/brew.sh) and empty elements
+	path=(${path:#$HOMEBREW_PREFIX/*})
+	fpath=(${fpath:#$HOMEBREW_PREFIX/*})
+	manpath=(${manpath:#$HOMEBREW_PREFIX/*})
+	infopath=(${infopath:#$HOMEBREW_PREFIX/*})
+
+	# The '' element becomes an empty entry, which means "system defaults go here"
+	case $BREW_PATH_MODE in
+		prepend)
+			path=($brew_bin $path)
+			fpath=($brew_fn $fpath)
+			manpath=($brew_man $manpath '')
+			infopath=($brew_info $infopath '')
+			;;
+		append|*)
+			[[ $BREW_PATH_MODE != append ]] &&
+				print -u2 "BREW_PATH_MODE='$BREW_PATH_MODE' not recognised; using append"
+			path+=($brew_bin)
+			fpath+=($brew_fn)
+			manpath=($manpath '' $brew_man)
+			infopath=($infopath '' $brew_info)
+			;;
+	esac
+
+	export MANPATH INFOPATH
+fi
 
 
 ################################################################################
