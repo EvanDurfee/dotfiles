@@ -39,6 +39,26 @@ autoload -U select-word-style
 select-word-style normal                                        # Set to "bash" to ignore WORDCHARS and use only alphanumerics
 
 ################################################################################
+# Standard Paths
+################################################################################
+# Add ubuntu completions path and a local site-functions dir
+# docker is hardcoded to use ubuntu's vendor dir even on fedora
+__extra_fpaths=(
+	/usr/share/zsh/vendor-completions
+	/usr/share/zsh/vendor-functions
+	/usr/share/zsh/site-completions
+	/usr/share/zsh/site-functions
+)
+
+for p in "${__extra_fpaths[@]}"; do
+	if [[ ${fpath[(ie)$p]} -gt ${#fpath} ]]; then
+		fpath+=("$p")
+	fi
+done
+unset __extra_fpaths
+
+
+################################################################################
 # History
 ################################################################################
 # setopt append_history                                           # append history instead of overwriting
@@ -143,6 +163,84 @@ eval "$(dircolors -b "$XDG_CONFIG_HOME/dircolors/colors.conf")"
 
 
 ################################################################################
+# Homebrew
+################################################################################
+
+# Where Homebrew goes in search paths:
+#   append  = system tools win (default)
+#   prepend = Homebrew tools win
+: ${BREW_PATH_MODE:=append}
+
+# Ensure no path duplicates
+typeset -U path fpath
+
+if [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+	export HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
+	export HOMEBREW_CELLAR=$HOMEBREW_PREFIX/Cellar
+	export HOMEBREW_REPOSITORY=$HOMEBREW_PREFIX/Homebrew
+
+
+	(( ${+infopath} )) || typeset -T INFOPATH infopath  # tie INFOPATH to an array, like PATH/path
+
+	local -a brew_bin=($HOMEBREW_PREFIX/bin $HOMEBREW_PREFIX/sbin)
+	local brew_fn=$HOMEBREW_PREFIX/share/zsh/site-functions
+	local brew_man=$HOMEBREW_PREFIX/share/man
+	local brew_info=$HOMEBREW_PREFIX/share/info
+
+	# Remove existing brew entries (e.g. from /etc/profile.d/brew.sh) and empty elements
+	path=(${path:#$HOMEBREW_PREFIX/*})
+	fpath=(${fpath:#$HOMEBREW_PREFIX/*})
+	manpath=(${manpath:#$HOMEBREW_PREFIX/*})
+	infopath=(${infopath:#$HOMEBREW_PREFIX/*})
+
+	# The '' element becomes an empty entry, which means "system defaults go here"
+	case $BREW_PATH_MODE in
+		prepend)
+			path=($brew_bin $path)
+			fpath=($brew_fn $fpath)
+			manpath=($brew_man $manpath '')
+			infopath=($brew_info $infopath '')
+			;;
+		append|*)
+			[[ $BREW_PATH_MODE != append ]] &&
+				print -u2 "BREW_PATH_MODE='$BREW_PATH_MODE' not recognised; using append"
+			path+=($brew_bin)
+			fpath+=($brew_fn)
+			manpath=($manpath '' $brew_man)
+			infopath=($infopath '' $brew_info)
+			;;
+	esac
+
+	export MANPATH INFOPATH
+fi
+
+################################################################################
+# Personal Paths
+################################################################################
+
+# Ensure the user's custom bin has priority over most everything else
+__extra_paths=(
+	"$HOME/.local/bin"
+)
+
+__extra_fpaths=(
+    "$XDG_DATA_HOME"/zsh/site-completions
+    "$XDG_DATA_HOME"/zsh/site-functions
+)
+# TODO: local manpath?
+
+for p in "${__extra_fpaths[@]}"; do
+    fpath=($p ${fpath:#$p/*})
+done
+for p in "${__extra_paths[@]}"; do
+    path=($p ${path:#$p/*})
+done
+
+unset __extra_paths
+unset __extra_fpaths
+
+
+################################################################################
 # Plugins
 ################################################################################
 ezplug () {
@@ -233,6 +331,7 @@ ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)
 # bindkey '^[[B' history-substring-search-down
 # bindkey '^[OB' history-substring-search-down
 
+
 ################################################################################
 # FZF integration
 ################################################################################
@@ -263,8 +362,10 @@ fi
 
 
 ################################################################################
-# Other fpath and shell integrations
+# Completion caching
 ################################################################################
+fpath=("$XDG_CACHE_HOME"/zsh/cmd_comp_cache "${fpath[@]}")
+
 function __cmd_comp_cache() {
 	# If true, leave it to the caller to check if cmd is installed
 	local skip_check=false
@@ -284,28 +385,13 @@ function __cmd_comp_cache() {
 	fi
 }
 
+################################################################################
+# Other fpath and shell integrations
+################################################################################
+
 # Add functions dir to fpath and load them
 fpath=("${ZDOTDIR:-$HOME}/functions" "${fpath[@]}")
 autoload -Uz $fpath[1]/*(.:t)
-
-# Add ubuntu completions path and a local site-functions dir
-# docker is hardcoded to use ubuntu's vendor dir even on fedora
-__extra_fpaths=(
-	/usr/share/zsh/vendor-completions
-	/usr/share/zsh/vendor-functions
-	/usr/share/zsh/site-completions
-	/usr/share/zsh/site-functions
-	"$XDG_CACHE_HOME"/zsh/cmd_comp_cache
-	"$XDG_DATA_HOME"/zsh/site-completions
-	"$XDG_DATA_HOME"/zsh/site-functions
-)
-
-for p in "${__extra_fpaths[@]}"; do
-	if [[ ${fpath[(ie)$p]} -gt ${#fpath} ]]; then
-		fpath+=("$p")
-	fi
-done
-unset __extra_fpaths
 
 # Load completions if installed
 
@@ -318,59 +404,6 @@ __cmd_comp_cache cargo    rustup completions zsh cargo
 __cmd_comp_cache kubectl  kubectl completion zsh
 __cmd_comp_cache helm     helm completion zsh
 unfunction __cmd_comp_cache
-
-
-################################################################################
-# Homebrew
-################################################################################
-
-# Where Homebrew goes in search paths:
-#   append  = system tools win (default)
-#   prepend = Homebrew tools win
-: ${BREW_PATH_MODE:=append}
-
-# Ensure no path duplicates
-typeset -U path fpath
-
-if [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
-	export HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
-	export HOMEBREW_CELLAR=$HOMEBREW_PREFIX/Cellar
-	export HOMEBREW_REPOSITORY=$HOMEBREW_PREFIX/Homebrew
-
-
-	(( ${+infopath} )) || typeset -T INFOPATH infopath  # tie INFOPATH to an array, like PATH/path
-
-	local -a brew_bin=($HOMEBREW_PREFIX/bin $HOMEBREW_PREFIX/sbin)
-	local brew_fn=$HOMEBREW_PREFIX/share/zsh/site-functions
-	local brew_man=$HOMEBREW_PREFIX/share/man
-	local brew_info=$HOMEBREW_PREFIX/share/info
-
-	# Remove existing brew entries (e.g. from /etc/profile.d/brew.sh) and empty elements
-	path=(${path:#$HOMEBREW_PREFIX/*})
-	fpath=(${fpath:#$HOMEBREW_PREFIX/*})
-	manpath=(${manpath:#$HOMEBREW_PREFIX/*})
-	infopath=(${infopath:#$HOMEBREW_PREFIX/*})
-
-	# The '' element becomes an empty entry, which means "system defaults go here"
-	case $BREW_PATH_MODE in
-		prepend)
-			path=($brew_bin $path)
-			fpath=($brew_fn $fpath)
-			manpath=($brew_man $manpath '')
-			infopath=($brew_info $infopath '')
-			;;
-		append|*)
-			[[ $BREW_PATH_MODE != append ]] &&
-				print -u2 "BREW_PATH_MODE='$BREW_PATH_MODE' not recognised; using append"
-			path+=($brew_bin)
-			fpath+=($brew_fn)
-			manpath=($manpath '' $brew_man)
-			infopath=($infopath '' $brew_info)
-			;;
-	esac
-
-	export MANPATH INFOPATH
-fi
 
 
 ################################################################################
