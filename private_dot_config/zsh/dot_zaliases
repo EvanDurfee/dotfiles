@@ -104,6 +104,10 @@ if flatpak info com.bitwarden.desktop >/dev/null 2>&1; then
 	alias bw='bw_shim'
 fi
 
+# infisical
+alias infisical='infisical-wrapper'
+alias sm='infisical secrets-manager'
+
 # Enable colors
 alias ls='ls --color=auto'
 alias ll='ls -l'
