@@ -106,6 +106,7 @@ fi
 
 # infisical
 alias infisical='infisical-wrapper'
+alias iw='infisical-wrapper'
 alias sm='infisical secrets-manager'
 
 # Enable colors
