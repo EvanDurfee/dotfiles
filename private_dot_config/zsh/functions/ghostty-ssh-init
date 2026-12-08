@@ -1,0 +1,95 @@
+#autoload
+#
+# ghostty-ssh-init [ssh-options...] [user@]host
+#
+# Install Ghostty's xterm-ghostty terminfo system-wide on a remote host, so it
+# also works for root, `sudo -i`, `su -` and every other account.
+#
+# The definition comes from the local Ghostty, so we don't depend on whatever
+# (if anything) the remote ncurses ships. It is compiled with the remote tic.
+# Everything runs over a single ssh connection with a tty, so sudo can ask for
+# a password.
+#
+# The remote tic may warn that "older tic versions may treat the description
+# field as an alias"; that warning is harmless.
+
+emulate -L zsh
+setopt pipe_fail no_unset
+
+if (( $# == 0 )); then
+  print -ru2 -- "usage: ghostty-ssh-init [ssh-options...] [user@]host"
+  return 2
+fi
+
+# 1. Get Ghostty's terminfo source locally.
+local src dir
+src=$(infocmp -x xterm-ghostty 2>/dev/null)
+if [[ -z $src ]]; then
+  # Not running inside Ghostty? Try the copies Ghostty ships.
+  for dir in \
+      ${GHOSTTY_RESOURCES_DIR:+${GHOSTTY_RESOURCES_DIR:h}/terminfo} \
+      /Applications/Ghostty.app/Contents/Resources/terminfo; do
+    [[ -d $dir ]] || continue
+    src=$(TERMINFO=$dir infocmp -x xterm-ghostty 2>/dev/null) && [[ -n $src ]] && break
+  done
+fi
+if [[ -z $src ]]; then
+  print -ru2 -- "ghostty-ssh-init: can't find the xterm-ghostty terminfo locally"
+  return 1
+fi
+
+# 2. The script that runs on the remote host (POSIX sh).
+local script
+IFS= read -r -d '' script <<'EOS'
+set -e
+P=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+host=$(hostname 2>/dev/null || echo remote)
+
+if ! command -v tic >/dev/null 2>&1; then
+  echo "ghostty-ssh-init: tic not found on $host (install ncurses-bin / ncurses)" >&2
+  exit 127
+fi
+
+if [ "$(id -u)" -eq 0 ]; then
+  as_root=
+elif command -v sudo >/dev/null 2>&1; then
+  as_root=sudo
+else
+  echo "ghostty-ssh-init: not root and sudo not found on $host" >&2
+  exit 1
+fi
+
+tmp=$(mktemp "${TMPDIR:-/tmp}/ghostty-terminfo.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+cat > "$tmp" <<'__GHOSTTY_TERMINFO__'
+@@TERMINFO@@
+__GHOSTTY_TERMINFO__
+
+# Clean environment: no TERMINFO/TERMINFO_DIRS/HOME, so tic writes to the
+# system database instead of somebody's ~/.terminfo.
+$as_root env -i PATH="$P" tic -x "$tmp"
+
+# Verify with an equally clean environment (no ~/.terminfo fallback).
+if command -v infocmp >/dev/null 2>&1; then
+  if $as_root env -i PATH="$P" infocmp xterm-ghostty >/dev/null 2>&1; then
+    echo "xterm-ghostty installed system-wide on $host"
+  else
+    echo "ghostty-ssh-init: tic ran, but xterm-ghostty still isn't found system-wide on $host" >&2
+    exit 1
+  fi
+else
+  echo "xterm-ghostty compiled on $host (infocmp not available to verify)"
+fi
+EOS
+script=${script/@@TERMINFO@@/$src}
+
+# 3. Ship it base64-encoded so the remote login shell (bash, zsh, fish,
+#    tcsh, ...) never has to parse it. sh reads the script from the pipe;
+#    sudo prompts on the tty.
+local b64
+b64=$(print -r -- "$script" | base64 | tr -d '\n') || return 1
+
+# `command` skips Ghostty's ssh wrapper. TERM is set to a safe value so the
+# remote login doesn't complain before the entry exists.
+TERM=xterm-256color command ssh -t "$@" "echo $b64 | base64 -d | sh"
